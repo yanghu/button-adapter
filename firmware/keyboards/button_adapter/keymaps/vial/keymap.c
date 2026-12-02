@@ -39,7 +39,7 @@ enum adapter_layers {
 #define WIN_STICK_LFT  LCTL(LGUI(KC_LEFT)) // Previous Virtual Desktop (Ctrl+Win+Left)
 #define WIN_STICK_RGT  LCTL(LGUI(KC_RGHT)) // Next Virtual Desktop (Ctrl+Win+Right)
 
-// LAYOUT order: (Btn A [GP6], Btn B [GP7], Stick Up [GP0], Stick Down [GP1], Stick Left [GP2], Stick Right [GP4])
+// LAYOUT order: (Left Btn B [GP7], Right Btn A [GP6], Stick Up [GP2], Stick Down [GP0], Stick Left [GP4], Stick Right [GP1])
 const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     [_MAC] = LAYOUT(
         MAC_BTN_A,    MAC_BTN_B,    MAC_STICK_UP, MAC_STICK_DN, MAC_STICK_LFT, MAC_STICK_RGT
