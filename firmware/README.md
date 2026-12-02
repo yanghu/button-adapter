@@ -16,10 +16,12 @@ GitHub Actions automatically compiles the firmware on every push to `firmware/` 
 
 ## 2. Flashing the Seeed Studio XIAO RP2040
 
-1. Hold down the **`B` (BOOT)** button on the XIAO RP2040 (accessible through the right top-lid pinhole once assembled) while plugging the USB-C cable into your computer — or hold `B` and tap `R` (left pinhole) while plugged in.
-2. A removable USB drive named **`RPI-RP2`** appears.
-3. Drag and drop **`button_adapter_vial.uf2`** onto `RPI-RP2`.
-4. The board reboots automatically in ~1 second (macOS may show a harmless "Disk Not Ejected Properly" notification) and enumerates as **`8BitDo Button Adapter`** — with **no** persistent USB flash drive!
+- **First-time flash (bare board / hardware button)**: Hold down the **`B` (BOOT)** button on the XIAO RP2040 (accessible through the right top-lid pinhole once assembled) while plugging the USB-C cable into your computer — or hold `B` and tap `R` (left pinhole) while plugged in.
+- **Future updates (no paperclip needed!)**: Once this firmware is installed, simply **hold both Button A + Button B simultaneously while plugging in USB-C** to jump straight into **`RPI-RP2`** bootloader mode (your Vial keymaps/macros in EEPROM are preserved).
+
+1. A removable USB drive named **`RPI-RP2`** appears.
+2. Drag and drop **`button_adapter_vial.uf2`** onto `RPI-RP2`.
+3. The board reboots automatically in ~1 second (macOS may show a harmless "Disk Not Ejected Properly" notification) and enumerates as **`8BitDo Button Adapter`** — with **no** persistent USB flash drive!
 
 ---
 
@@ -34,7 +36,8 @@ The XIAO RP2040's central WS2812B NeoPixel (`GP12`, powered by `GP11`) glows gen
 | **2** | **Meeting / Media** | **Warm Amber** | Btn A: `KC_MUTE` · Btn B: Play/Pause · Stick: Vol+/Vol-/Prev/Next |
 | **3** | **Custom** | **Soft Purple** | Transparent (`KC_TRNS`) — ready for your own Vial macros |
 
-- **Switching macOS ↔ Windows**: Press **Button A + Button B simultaneously** (seeded into Vial Combo slots 0 & 1 on first boot; fully editable or removable in Vial!).
+- **Automatic OS Detection**: Plugging into **Windows** automatically activates Layer 1 (**Green LED**); plugging into **macOS** activates Layer 0 (**Blue LED**).
+- **Manual macOS ↔ Windows Override**: Press **Button A + Button B simultaneously** (seeded into Vial Combo slots 0 & 1 on first boot; fully editable or removable in Vial!).
 - **macOS Host Setup**: See [`docs/HOST_INTEGRATION.md`](../docs/HOST_INTEGRATION.md) for loading [`hammerspoon/button_adapter.lua`](../hammerspoon/button_adapter.lua).
 
 ---

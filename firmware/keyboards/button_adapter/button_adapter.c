@@ -72,3 +72,35 @@ layer_state_t default_layer_state_set_kb(layer_state_t state) {
     update_layer_led(layer_state | state);
     return state;
 }
+
+#ifdef OS_DETECTION_ENABLE
+bool process_detected_host_os_kb(os_variant_t detected_os) {
+    if (!process_detected_host_os_user(detected_os)) {
+        return false;
+    }
+    switch (detected_os) {
+        case OS_WINDOWS:
+            layer_move(1); // Layer 1: Windows (Calm Green)
+            break;
+        case OS_MACOS:
+        case OS_IOS:
+            layer_move(0); // Layer 0: macOS (Calm Blue)
+            break;
+        default:
+            break;
+    }
+    return true;
+}
+#endif
+
+#ifdef BOOTMAGIC_ENABLE
+// Hold BOTH Button A (0,0) and Button B (0,1) while plugging in USB-C to jump
+// directly into the RP2040 UF2 bootloader (RPI-RP2) without poking B/R buttons.
+bool bootmagic_should_reset(void) {
+    matrix_row_t row0 = matrix_get_row(0);
+    return (row0 & (1 << 0)) && (row0 & (1 << 1));
+}
+
+// Keep user's Vial EEPROM customizations intact when entering bootloader via A+B.
+void bootmagic_reset_eeprom(void) {}
+#endif

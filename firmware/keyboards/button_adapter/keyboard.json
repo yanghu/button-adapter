@@ -16,7 +16,7 @@
         ]
     },
     "features": {
-        "bootmagic": false,
+        "bootmagic": true,
         "extrakey": true,
         "mousekey": true,
         "nkro": true,
