@@ -39,15 +39,15 @@ Compact, screwless, 3D-printed inline USB-C HID adapter box for **8BitDo Dual Su
 - [`firmware/README.md`](firmware/README.md) — QMK / Vial flashing, LED color legend, and `vial.rocks` setup guide.
 - [`firmware/keyboards/button_adapter/`](firmware/keyboards/button_adapter/) — QMK / Vial keyboard definition for Seeed Studio XIAO RP2040 (`keyboard.json`, `button_adapter.c`, `keymaps/vial/`, `keymaps/default/`).
 - [`.github/workflows/build-firmware.yml`](.github/workflows/build-firmware.yml) — Automated GitHub Actions workflow that builds and uploads `button_adapter_vial.uf2` and `button_adapter_default.uf2`.
-- [`hammerspoon/button_adapter.lua`](hammerspoon/button_adapter.lua) — macOS Hammerspoon host module (`F13`–`F18`): app-aware voice input (Antigravity / Claude Code / Claude Desktop / Gemini for Mac), background Google Meet Mute/Raise Hand, and Spaces/Mission Control.
+- [`hammerspoon/button_adapter.lua`](hammerspoon/button_adapter.lua) — macOS Hammerspoon host module (`F13`–`F18`): Normal Mode (Left: app-aware voice input, Right: `Enter`), automatic Meeting Mode (Left: Google Meet Mute, Right: Raise Hand), and Spaces/Mission Control.
 - [`docs/HOST_INTEGRATION.md`](docs/HOST_INTEGRATION.md) — Shared `F13`–`F18` HID key contract, macOS Hammerspoon setup, Windows zero-software shortcuts (`Ctrl+M` + `Enter`), and transitional 8BitDo keyboard setup.
 
 ## Host-Side Daily Workflow
 
 | Input | macOS (Layer 0 `F13`–`F18` → [Hammerspoon](hammerspoon/button_adapter.lua)) | Windows (Layer 1 — Direct Hardware HID) |
 | :--- | :--- | :--- |
-| **Button A** | App-aware Voice (`F17`): Antigravity `Ctrl+M` (tap/PTT), Claude CLI (hold `Space`), Claude Desktop (AX mic click), Gemini for Mac fallback | **`Ctrl + M`** (Antigravity voice toggle) |
-| **Button B** | Background Google Meet (`F18`): Tap = Mute (`Cmd+D`), Hold = Raise Hand (`Ctrl+Cmd+H`) | **`Enter`** (send right after dictation) |
+| **Left Button (`F17`)** | **Normal:** App-aware Voice (Antigravity `Ctrl+M` tap/PTT, Claude CLI hold `Space`, Claude Desktop AX mic, Gemini fallback) · **In Meeting:** Tap = Toggle Mute, Hold = **Force Mute** (+ live Menubar `🔴 MIC LIVE` / `🔇 MUTED`) | **`Ctrl + M`** (Antigravity voice toggle) |
+| **Right Button (`F18`)** | **Normal:** **`Enter`** (send right after dictation) · **In Meeting:** Toggle Raise Hand (`Ctrl+Cmd+H`) | **`Enter`** (send right after dictation) |
 | **Super Stick** | `F13`/`F15` Mission Control / App Exposé · `F14`/`F16` Prev / Next Space | `Win+Tab` / `Win+D` · `Ctrl+Win+←/→` Virtual Desktops |
 
 See [`docs/HOST_INTEGRATION.md`](docs/HOST_INTEGRATION.md) for full installation steps (`~/.hammerspoon/init.lua`) and transitional 8BitDo keyboard usage.

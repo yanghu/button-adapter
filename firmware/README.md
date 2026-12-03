@@ -31,7 +31,7 @@ The XIAO RP2040's central WS2812B NeoPixel (`GP12`, powered by `GP11`) glows gen
 
 | Layer | Name | LED Color | Out-of-the-Box Function |
 | :---: | :--- | :--- | :--- |
-| **0** | **macOS** *(Default)* | **Calm Blue** | Raw HID `F17` / `F18` / `F13`–`F16` for [Hammerspoon](../hammerspoon/button_adapter.lua) (Btn A: App-aware Voice · Btn B: Background Google Meet · Stick: Spaces/Mission Control) |
+| **0** | **macOS** *(Default)* | **Calm Blue** | Raw HID `F17` / `F18` / `F13`–`F16` for [Hammerspoon](../hammerspoon/button_adapter.lua) (Normal: Left=Voice, Right=`Enter` · In Meeting: Left=Mute, Right=Raise Hand · Stick: Spaces/Mission Control) |
 | **1** | **Windows** | **Calm Green** | Standalone direct shortcuts: Btn A: `Ctrl+M` (Antigravity Voice) · Btn B: `Enter` (Send) · Stick: `Win+Tab` / `Win+D` / `Ctrl+Win+←/→` |
 | **2** | **Meeting / Media** | **Warm Amber** | Btn A: `KC_MUTE` · Btn B: Play/Pause · Stick: Vol+/Vol-/Prev/Next |
 | **3** | **Custom** | **Soft Purple** | Transparent (`KC_TRNS`) — ready for your own Vial macros |
