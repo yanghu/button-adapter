@@ -28,28 +28,28 @@ Host module: [`hammerspoon/button_adapter.lua`](../hammerspoon/button_adapter.lu
 
 ### Out-of-the-Box Behavior
 
-- **Normal Mode (not in an active meeting)**
+- **Normal Mode (not in an active meeting — 0ms latency, zero AppleScript on keypress)**
   - **Left Button (`F17` / physical `B`) — App-Aware Voice Input**
-    - **Antigravity** (`Antigravity` / `Google Antigravity`):
+    - **Antigravity (Native App, Chrome PWA, or Chrome Web Tab)**:
+      - Matches native app names, optional Chrome PWA `bundleIDs`, or Chrome focused window titles (`CONFIG.antigravity.chromeTitlePatterns`, 0ms in-memory check — automatically stays distinct from Google Chat PWA and other Chrome tabs).
       - **Tap** (`< 0.35s`): sends `Ctrl + M` to toggle dictation on/off.
       - **Hold** (`≥ 0.35s`): Push-to-Talk — sends `Ctrl + M` on press and automatically sends `Ctrl + M` again on release.
-    - **Claude Code CLI Terminals** (`Terminal`, `iTerm2`, `Ghostty`, `WezTerm`, `Warp`, `Alacritty`, `kitty`):
+    - **Claude Code CLI Terminals** (`WezTerm`, `Terminal`, `iTerm2`, `Ghostty`, `Warp`, `Alacritty`, `kitty`):
       - **Hold**: holds `Space` down for Claude Code `/voice` push-to-talk; releases `Space` on button release.
     - **Claude Desktop** (`Claude`):
-      - Searches the focused window's macOS Accessibility tree (`hs.axuielement`) for the mic/dictation button and triggers `AXPress` (with automatic hold-to-release toggle). Falls back to Gemini for Mac if the button is not exposed.
-    - **All Other Apps (Global Fallback)**:
-      - Triggers `CONFIG.geminiFallback` (**Gemini for Mac** hotkey).
+      - Searches the focused window's macOS Accessibility tree (`hs.axuielement`) for the mic/dictation button and triggers `AXPress` (with automatic hold-to-release toggle). Falls back to `CONFIG.fallbackDictation` if not exposed.
+    - **All Other Apps (Google Chat PWA, Google Docs, Slack, Notes, etc.)**:
+      - Triggers `CONFIG.fallbackDictation` — defaults to **`hold_fn`** (holds macOS `Fn`/Globe key via `flagsChanged` keyCode `63` for Push-to-Talk; also supports `hold_key` or `keystroke`).
   - **Right Button (`F18` / physical `A`) — Send / Confirm**
     - Sends `Return` (`Enter`) immediately to submit dictated content (matching Windows Layer 1).
 
-- **Meeting Mode (automatic when an active Google Meet call tab is detected)**
+- **Meeting Mode (async background detection + O(1) Google Meet control)**
   - **Left Button (`F17`)**:
     - **Tap** (`< 0.35s`): Toggle Mute — reads real Meet state and shows `🔇 Muted` or `🔴 MIC LIVE`.
     - **Hold** (`≥ 0.35s`): **Force Mute (idempotent)** — only mutes if currently live; if already muted, keeps muted and shows `🔇 Already Muted` (never accidentally unmutes!).
   - **Right Button (`F18`)**: Toggle Raise / Lower Hand (`✋ Hand Raised` / `👇 Hand Lowered`).
-  - **Live Menubar Indicator**: Automatically appears in the macOS menu bar while in a meeting (`🔴 MIC LIVE` / `🔇 MUTED`) and auto-hides when the call ends. Clicking it also provides quick Force Mute / Toggle Mute / Raise Hand controls.
-  - Detection ignores the Meet landing page (`meet.google.com/`) and matches active call URLs (`meet.google.com/xxx-xxxx-xxx`).
-  - Default mode (`CONFIG.meeting.useAppleEventsJS = true` + `scope = "any_tab"`) runs silently in the background with zero window flicker. (Requires Chrome: **View → Developer → Allow JavaScript from Apple Events**; if disabled, set `useAppleEventsJS = false` to fall back to focus-bounce `Cmd+D` / `Ctrl+Cmd+H`.)
+  - **Live Menubar Indicator**: Automatically appears in the macOS menu bar while in a meeting (`🔴 MIC LIVE` / `🔇 MUTED`) and auto-hides when the call ends. Clicking it provides quick Force Mute / Toggle Mute / Raise Hand controls, plus a **Pause Meeting Buttons** toggle to temporarily switch back to Voice + Enter during a call.
+  - Background polling runs asynchronously via `hs.task` (`osascript`) and caches `(winIdx, tabIdx, meetCode)` so keypresses never scan all Chrome tabs.
 
 - **Super Stick (`F13`–`F16`) — macOS Spaces & Mission Control**
   - `F13` (Up): Mission Control (`Ctrl + ↑`)
@@ -59,17 +59,19 @@ Host module: [`hammerspoon/button_adapter.lua`](../hammerspoon/button_adapter.lu
 
 ### Installation
 
-1. In Chrome, enable **View → Developer → Allow JavaScript from Apple Events** (required for zero-flicker background Meet control, idempotent Force Mute, and the live Menubar mic indicator).
+1. In Chrome, enable **View → Developer → Allow JavaScript from Apple Events** (required for zero-flicker O(1) background Meet control, idempotent Force Mute, and the live Menubar mic indicator).
 2. Load the module in `~/.hammerspoon/init.lua`:
    ```lua
-   package.path = os.getenv("HOME") .. "/path/to/button-adapter/hammerspoon/?.lua;" .. package.path
-   require("button_adapter")
+   local buttonAdapterDir = os.getenv("HOME") .. "/repos/button-adapter/hammerspoon"
+   if hs.fs.attributes(buttonAdapterDir .. "/button_adapter.lua") then
+     package.path = buttonAdapterDir .. "/?.lua;" .. package.path
+     require("button_adapter")
+   end
    ```
-   *(Alternatively, symlink `hammerspoon/button_adapter.lua` into `~/.hammerspoon/` and call `require("button_adapter")`.)*
 3. Open [`hammerspoon/button_adapter.lua`](../hammerspoon/button_adapter.lua) and customize the `CONFIG` table at the top:
-   - **`CONFIG.geminiFallback`**: set `mods` and `key` to your actual **Gemini for Mac** shortcut (and set `isToggle = true` if pressing it a second time stops listening).
-   - **`CONFIG.meeting`**: configure `browser` (defaults to `"Google Chrome"`), `scope` (`"any_tab"` vs `"frontmost"`), `menubar` (`enabled`, `pollInterval`), or set `enabled = false` to disable automatic Meeting Mode.
-   - **`CONFIG.antigravity.appNames`**: if your macOS Antigravity build reports a different process name, temporarily uncomment the debug hotkey (`Cmd+Option+Ctrl+I`) at the bottom of the file to print the exact app name.
+   - **`CONFIG.antigravity.chromeTitlePatterns`** / **`bundleIDs`**: add a keyword from your web Antigravity Chrome tab title (or its Chrome PWA Bundle ID). Temporarily uncomment the debug hotkey (`Cmd+Option+Ctrl+I`) at the bottom of the file to inspect the exact app name, Bundle ID, and window title.
+   - **`CONFIG.fallbackDictation`**: defaults to `mode = "hold_fn"` (Hold `Fn` PTT). If your dictation app ignores synthetic `Fn` `flagsChanged` events, switch `mode` to `"hold_key"` or `"keystroke"` with a secondary shortcut.
+   - **`CONFIG.meeting`**: configure `browser` (defaults to `"Google Chrome"`), `scope` (`"any_tab"` vs `"frontmost"`), `pollInterval`, or set `enabled = false` to disable automatic Meeting Mode.
 4. Reload Hammerspoon and grant **Accessibility** + **Automation (Chrome)** permissions when prompted by macOS.
 
 ---

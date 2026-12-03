@@ -46,7 +46,7 @@ Compact, screwless, 3D-printed inline USB-C HID adapter box for **8BitDo Dual Su
 
 | Input | macOS (Layer 0 `F13`–`F18` → [Hammerspoon](hammerspoon/button_adapter.lua)) | Windows (Layer 1 — Direct Hardware HID) |
 | :--- | :--- | :--- |
-| **Left Button (`F17`)** | **Normal:** App-aware Voice (Antigravity `Ctrl+M` tap/PTT, Claude CLI hold `Space`, Claude Desktop AX mic, Gemini fallback) · **In Meeting:** Tap = Toggle Mute, Hold = **Force Mute** (+ live Menubar `🔴 MIC LIVE` / `🔇 MUTED`) | **`Ctrl + M`** (Antigravity voice toggle) |
+| **Left Button (`F17`)** | **Normal (0ms):** Antigravity Native/Web Tab (`Ctrl+M` tap/PTT), Claude CLI (hold `Space`), Claude Desktop (AX mic), Fallback (hold `Fn` PTT) · **In Meeting:** Tap = Toggle Mute, Hold = **Force Mute** (+ live Menubar `🔴 MIC LIVE` / `🔇 MUTED`) | **`Ctrl + M`** (Antigravity voice toggle) |
 | **Right Button (`F18`)** | **Normal:** **`Enter`** (send right after dictation) · **In Meeting:** Toggle Raise Hand (`Ctrl+Cmd+H`) | **`Enter`** (send right after dictation) |
 | **Super Stick** | `F13`/`F15` Mission Control / App Exposé · `F14`/`F16` Prev / Next Space | `Win+Tab` / `Win+D` · `Ctrl+Win+←/→` Virtual Desktops |
 

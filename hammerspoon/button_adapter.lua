@@ -11,21 +11,27 @@
 --   Super Buttons: Left (Btn B) = F17, Right (Btn A) = F18
 --
 -- Behavior:
---   Normal Mode (not in a meeting):
---     - Left  (F17): App-aware Voice Input (Antigravity / Claude CLI / Claude App / Gemini fallback)
+--   Normal Mode (not in a meeting — 0ms, zero AppleScript on keypress):
+--     - Left  (F17): App-aware Voice Input
+--         * Native Antigravity / Web Antigravity Chrome tab: Ctrl+M (tap=toggle, hold=PTT)
+--         * Claude Code CLI terminals (WezTerm, etc.):       Hold Space (PTT)
+--         * Claude Desktop:                                  Accessibility mic button
+--         * Everything else (Google Chat PWA, Docs, etc.):   Hold Fn (PTT)
 --     - Right (F18): Enter / Return (submit dictated text immediately)
---   Meeting Mode (when an active Google Meet call is detected):
---     - Left  (F17): Tap = Toggle Mute · Hold (>= 0.35s) = Force Mute (guaranteed muted, never unmutes)
+--   Meeting Mode (auto-detected asynchronously in background):
+--     - Left  (F17): Tap = Toggle Mute · Hold (>= 0.35s) = Force Mute (never unmutes)
 --     - Right (F18): Toggle Raise / Lower Hand
---     - Menubar:     Shows live `🔴 MIC LIVE` / `🔇 MUTED` indicator (auto-hides outside meetings)
+--     - Menubar:     Live `🔴 MIC LIVE` / `🔇 MUTED` + one-click pause to use Voice+Enter
 --
 -- Chrome requirement for silent background control, Force Mute, & live Menubar status:
 --   In Chrome menu bar: View -> Developer -> Allow JavaScript from Apple Events
 --
 -- Installation in ~/.hammerspoon/init.lua:
---   package.path = os.getenv("HOME") .. "/path/to/button-adapter/hammerspoon/?.lua;" .. package.path
---   require("button_adapter")
---   -- (Or symlink button_adapter.lua into ~/.hammerspoon/ and just call `require("button_adapter")`)
+--   local buttonAdapterDir = os.getenv("HOME") .. "/repos/button-adapter/hammerspoon"
+--   if hs.fs.attributes(buttonAdapterDir .. "/button_adapter.lua") then
+--     package.path = buttonAdapterDir .. "/?.lua;" .. package.path
+--     require("button_adapter")
+--   end
 -- ============================================================================
 
 local M = {}
@@ -35,13 +41,21 @@ local M = {}
 -- ============================================================================
 local CONFIG = {
   -- Long-press threshold (seconds) for Left button (F17):
-  --   Normal Mode:  tap (< threshold) = toggle dictation; hold (>= threshold) = push-to-talk
-  --   Meeting Mode: tap (< threshold) = toggle mute;      hold (>= threshold) = Force Mute (idempotent)
+  --   Antigravity:  tap (< threshold) = toggle Ctrl+M;  hold (>= threshold) = push-to-talk
+  --   Meeting Mode: tap (< threshold) = toggle mute;    hold (>= threshold) = Force Mute (idempotent)
   holdThreshold = 0.35,
 
-  -- Antigravity voice dictation shortcut (default: Ctrl+M)
+  -- Antigravity voice dictation (native app, Chrome PWA, or Chrome tab matched by window title)
+  -- All matching is 0ms in-memory (no AppleScript!).
   antigravity = {
     appNames = { "Antigravity", "Google Antigravity" },
+    -- Optional: if you install web Antigravity as a Chrome PWA, add its Bundle ID here
+    -- (find it with: osascript -e 'id of app "Your App Name"' or the debug hotkey below)
+    bundleIDs = {},
+    -- Case-insensitive substrings matched against Chrome's focused window title (= active tab title).
+    -- >>> Add a keyword from your internal web Antigravity tab title here! <<<
+    -- Non-matching Chrome tabs (Docs, Gmail, Chat, etc.) and Chrome PWAs (Google Chat) use fallbackDictation.
+    chromeTitlePatterns = { "antigravity" },
     voiceMods = { "ctrl" },
     voiceKey  = "m",
   },
@@ -54,48 +68,57 @@ local CONFIG = {
   -- Claude Desktop app (tries Accessibility API mic button click first)
   claudeDesktopNames = { "Claude" },
 
-  -- Fallback global voice / AI shortcut when in any other app (e.g. Gemini for Mac)
-  -- >>> Set this to your actual Gemini for Mac voice/launch hotkey! <<<
-  -- Example: Option+Space -> mods = { "alt" }, key = "space"
-  geminiFallback = {
+  -- Fallback dictation for all other apps (Google Chat PWA, Docs, Slack, Notes, etc.)
+  -- Modes:
+  --   "hold_fn"   : Push-to-Talk by holding macOS Fn/Globe key (flagsChanged keyCode 63)
+  --   "hold_key"  : Push-to-Talk by holding a custom key (uses `key`, e.g. "f19" or "rightalt")
+  --   "keystroke" : Sends `mods` + `key` (set `isToggle = true` to send again on release after holdThreshold)
+  -- Note: If your dictation app listens only to raw hardware Globe/Fn HID events and ignores
+  -- synthetic CGEvent Fn flagsChanged, bind a secondary PTT hotkey in that app and use "hold_key" or "keystroke".
+  fallbackDictation = {
+    mode = "hold_fn",
     mods = { "alt" },
     key  = "space",
-    -- Set true if Gemini for Mac uses toggle (press once to start, press again to stop)
-    -- so holding F17 >= holdThreshold will automatically press again on release.
     isToggle = false,
   },
 
-  -- Automatic Meeting Mode detection, Google Meet control, & Menubar indicator
+  -- Automatic Meeting Mode detection, O(1) Google Meet control, & Menubar indicator
   meeting = {
-    -- Set false to disable Meeting Mode (always use Left=Voice, Right=Enter)
+    -- Set false to disable Meeting Mode completely (always use Left=Voice, Right=Enter)
     enabled = true,
 
     -- Browser used for Google Meet ("Google Chrome", "Arc", "Brave Browser", "Chromium")
     browser = "Google Chrome",
+    browserBundleID = "com.google.Chrome",
+
+    -- Optional Google Meet Chrome PWA Bundle ID (used when scope = "frontmost")
+    meetPwaBundleID = "com.google.Chrome.app.kjgfgldnnfoeklkmfkjfagphfepbbdan",
 
     -- When should Meeting Mode take over Left/Right buttons?
     --   "any_tab"   : whenever an active Google Meet call tab is open (works while coding in background)
-    --   "frontmost" : only when the browser is frontmost and on an active Meet call tab
+    --   "frontmost" : only when Chrome/Meet PWA is frontmost and on the Meet call
     scope = "any_tab",
 
     -- Recommended true (requires Chrome: View -> Developer -> Allow JavaScript from Apple Events).
     -- Enables:
-    --   1. Silent background control with zero window focus flicker
+    --   1. Silent background control with zero window focus flicker (~30ms O(1) via cached tab)
     --   2. Idempotent Force Mute (hold F17 guarantees muted, never accidentally unmutes)
     --   3. Live real-state toasts & macOS Menubar indicator (`🔴 MIC LIVE` / `🔇 MUTED`)
     -- When false, falls back to focus-bounce + Cmd+D / Ctrl+Cmd+H (blind toggle only).
     useAppleEventsJS = true,
 
+    -- Background async polling interval (seconds).
+    -- Keypresses read the in-memory cache so Normal Mode has 0ms latency!
+    pollInterval = 2.0,
+
     -- macOS Menubar live mic indicator (only visible while in an active meeting)
     menubar = {
       enabled = true,
-      pollInterval = 2.0, -- seconds between background status refreshes
     },
   },
 
   -- Super Stick (F13 Up / F14 Left / F15 Down / F16 Right)
   -- Default: macOS Spaces & Mission Control
-  -- Alternative ideas: Browser/IDE tabs ({ "cmd", "shift" }, "[" / "]") or PageUp/PageDown
   stick = {
     up    = { mods = { "ctrl" }, key = "up" },    -- F13: Mission Control
     left  = { mods = { "ctrl" }, key = "left" },  -- F14: Previous Desktop Space
@@ -115,23 +138,50 @@ local function contains(list, val)
   return false
 end
 
+local function containsAnySubstringCI(str, patterns)
+  if type(str) ~= "string" or str == "" then return false end
+  local lower = str:lower()
+  for _, pat in ipairs(patterns) do
+    if type(pat) == "string" and pat ~= "" and lower:find(pat:lower(), 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
 local function toast(msg)
   hs.alert.closeAll(0)
   hs.alert.show(msg, 0.9)
 end
 
-local function collectStrings(node, out)
-  if type(node) == "string" then
-    table.insert(out, node)
-  elseif type(node) == "table" then
-    for _, v in ipairs(node) do
-      collectStrings(v, out)
+local function escapeAppleScript(str)
+  return (str:gsub("\\", "\\\\"):gsub('"', '\\"'))
+end
+
+local function trim(s)
+  if type(s) ~= "string" then return "" end
+  return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- Non-blocking AppleScript runner via hs.task (never blocks Hammerspoon's main thread)
+local function runAppleScriptAsync(script, callback)
+  local task = hs.task.new("/usr/bin/osascript", function(exitCode, stdOut, stdErr)
+    if callback then
+      callback(exitCode == 0, trim(stdOut), trim(stdErr))
     end
+  end, { "-e", script })
+  if not task or not task:start() then
+    if callback then callback(false, "", "failed to start osascript") end
   end
 end
 
-local function escapeAppleScript(str)
-  return (str:gsub("\\", "\\\\"):gsub('"', '\\"'))
+-- Synthesize macOS Fn/Globe key press/release via flagsChanged (keyCode 63)
+local function postFnKey(isDown)
+  local ev = hs.eventtap.event.newEvent()
+  ev:setType(hs.eventtap.event.types.flagsChanged)
+  ev:setKeyCode(63) -- kVK_Function
+  ev:setFlags(isDown and { fn = true } or {})
+  ev:post()
 end
 
 -- Recursively search macOS Accessibility tree for a mic / dictation button (used for Claude Desktop)
@@ -176,9 +226,7 @@ local function clickClaudeMicButton(app)
 end
 
 -- ============================================================================
--- Meeting Detection, Google Meet Controller, & Live Menubar Indicator
---   Isolated here so detection heuristics (e.g. Meet pre-join vs in-call,
---   mic-in-use check, or Zoom/Teams support) can be refined easily on macOS.
+-- Async Meeting Cache, O(1) Google Meet Controller, & Live Menubar Indicator
 -- ============================================================================
 
 -- Matches an active Google Meet call URL (e.g. https://meet.google.com/abc-defg-hij)
@@ -188,76 +236,12 @@ local function extractMeetCode(url)
   return url:match("meet%.google%.com/([a-z][a-z][a-z]%-[a-z][a-z][a-z][a-z]%-[a-z][a-z][a-z])")
 end
 
--- Returns `{ provider = "google_meet", meetCode = "abc-defg-hij" }` if in a meeting, or `nil`.
--- `ignoreScope` (optional): when true, always scans all tabs (used by the menubar status poller).
-local function detectActiveMeeting(ignoreScope)
-  if not CONFIG.meeting.enabled then return nil end
-
-  local browser = CONFIG.meeting.browser
-  -- Fast path: if browser is not running, skip AppleScript completely (< 1ms)
-  if not hs.application.get(browser) then return nil end
-
-  if not ignoreScope and CONFIG.meeting.scope == "frontmost" then
-    local front = hs.application.frontmostApplication()
-    if not front or front:name() ~= browser then return nil end
-
-    local script = string.format([[
-      tell application "%s"
-        if (count of windows) is 0 then return ""
-        return URL of active tab of front window
-      end tell
-    ]], browser)
-    local ok, url = hs.osascript.applescript(script)
-    local code = ok and extractMeetCode(url) or nil
-    if code then
-      return { provider = "google_meet", meetCode = code }
-    end
-    return nil
-  end
-
-  -- Default ("any_tab"): fetch all tab URLs in a single Apple Event
-  local script = string.format([[
-    tell application "%s"
-      if (count of windows) is 0 then return {}
-      return URL of every tab of every window
-    end tell
-  ]], browser)
-  local ok, res = hs.osascript.applescript(script)
-  if not ok or not res then return nil end
-
-  local urls = {}
-  collectStrings(res, urls)
-  for _, url in ipairs(urls) do
-    local code = extractMeetCode(url)
-    if code then
-      return { provider = "google_meet", meetCode = code }
-    end
-  end
-  return nil
-end
-
--- Execute a Google Meet DOM script in the matching tab via Chrome Apple Events JS.
--- Returns (ok, resultString, rawError).
-local function runMeetJS(meetCode, jsBody)
-  local browser = CONFIG.meeting.browser
-  local urlFilter = meetCode or "meet.google.com"
-  local escapedJS = escapeAppleScript(jsBody)
-
-  local script = string.format([[
-    tell application "%s"
-      repeat with w in windows
-        repeat with t in tabs of w
-          if URL of t contains "%s" then
-            return execute t javascript "%s"
-          end if
-        end repeat
-      end repeat
-    end tell
-    return "not_found"
-  ]], browser, urlFilter, escapedJS)
-
-  return hs.osascript.applescript(script)
-end
+-- In-memory meeting state updated asynchronously by pollMeetingStatus()
+local meetingState = {
+  active = nil,         -- { winIdx = "1", tabIdx = "2", meetCode = "abc-defg-hij", status = "muted"|"live"|"unknown"|"js_disabled" }
+  paused = false,       -- User temporarily paused Meeting Mode from Menubar to use Voice + Enter
+  pollInFlight = false,
+}
 
 -- Helper JS snippet to locate the Google Meet mic button and read its muted state
 local JS_FIND_MIC = [[
@@ -270,33 +254,28 @@ local JS_FIND_MIC = [[
   }
 ]]
 
-local function queryMeetMicStatus(meetCode)
-  if not CONFIG.meeting.useAppleEventsJS then
-    return "unknown"
-  end
-  local js = "(function(){" .. JS_FIND_MIC .. ' return muted === "true" ? "muted" : "live"; })()'
-  local ok, res = runMeetJS(meetCode, js)
-  if not ok then return "js_disabled" end
-  if res == "muted" or res == "live" then return res end
-  return "unknown"
-end
+local JS_QUERY_MIC = "(function(){" .. JS_FIND_MIC .. ' return muted === "true" ? "muted" : "live"; })()'
+local JS_FORCE_MUTE = "(function(){" .. JS_FIND_MIC .. ' if (muted === "true") return "already_muted"; b.click(); return "muted"; })()'
+local JS_TOGGLE_MUTE = "(function(){" .. JS_FIND_MIC .. ' b.click(); return muted === "true" ? "live" : "muted"; })()'
+local JS_TOGGLE_HAND = [[(function(){
+  var h = document.querySelector('button[aria-label*="hand" i], button[aria-label*="举手"], button[aria-label*="放下手"]');
+  if (!h) return "no_button";
+  var lbl = (h.getAttribute("aria-label") || "").toLowerCase();
+  var raised = h.getAttribute("aria-pressed") === "true" || lbl.indexOf("lower") !== -1 || lbl.indexOf("放下") !== -1;
+  h.click();
+  return raised ? "hand_lowered" : "hand_raised";
+})()]]
 
--- Forward declaration so menubar menu items & actions can call each other
+-- Forward declarations
 local triggerMeetAction
 local updateMenubarDisplay
+local pollMeetingStatus
 
 local meetMenubar = nil
 
-updateMenubarDisplay = function(meetCode, status)
-  if not CONFIG.meeting.enabled or not CONFIG.meeting.menubar.enabled then
-    if meetMenubar then
-      meetMenubar:delete()
-      meetMenubar = nil
-    end
-    return
-  end
-
-  if not meetCode then
+updateMenubarDisplay = function()
+  local active = meetingState.active
+  if not CONFIG.meeting.enabled or not CONFIG.meeting.menubar.enabled or not active then
     if meetMenubar then
       meetMenubar:delete()
       meetMenubar = nil
@@ -309,125 +288,319 @@ updateMenubarDisplay = function(meetCode, status)
   end
 
   local title = "📞 MEET"
-  if status == "live" then
+  if active.status == "live" then
     title = "🔴 MIC LIVE"
-  elseif status == "muted" then
+  elseif active.status == "muted" then
     title = "🔇 MUTED"
   end
 
+  if meetingState.paused then
+    title = title .. " (Voice)"
+  end
+
   meetMenubar:setTitle(title)
-  meetMenubar:setTooltip("Google Meet (" .. meetCode .. ") — Click for controls")
+  meetMenubar:setTooltip("Google Meet (" .. active.meetCode .. ") — Click for controls")
   meetMenubar:setMenu({
-    { title = "🔇 Force Mute (Guaranteed)", fn = function() triggerMeetAction("force_mute", meetCode) end },
-    { title = "🎙️ Toggle Mute",            fn = function() triggerMeetAction("toggle_mute", meetCode) end },
-    { title = "✋ Toggle Raise Hand",       fn = function() triggerMeetAction("hand", meetCode) end },
+    { title = "🔇 Force Mute (Guaranteed)", fn = function() triggerMeetAction("force_mute", active) end },
+    { title = "🎙️ Toggle Mute",            fn = function() triggerMeetAction("toggle_mute", active) end },
+    { title = "✋ Toggle Raise Hand",       fn = function() triggerMeetAction("hand", active) end },
+    { title = "-" },
+    {
+      title = meetingState.paused
+        and "▶️ Resume Meeting Buttons (Mute / Hand)"
+        or  "⏸ Pause Meeting Buttons (Use Voice / Enter)",
+      fn = function()
+        meetingState.paused = not meetingState.paused
+        updateMenubarDisplay()
+        toast(meetingState.paused and "🎙️ Buttons: Voice + Enter" or "📞 Buttons: Meeting Mode")
+      end,
+    },
   })
 end
 
-local function pollMeetingStatus()
-  local active = detectActiveMeeting(true)
-  if not active then
-    updateMenubarDisplay(nil, nil)
+-- Build a single fast AppleScript for background polling:
+--   1. If cached (winIdx, tabIdx, meetCode) is valid -> O(1) direct check + JS status (2 IPC calls)
+--   2. Otherwise -> single bulk fetch `URL of every tab of every window` (1 IPC call total, never O(N) IPC!)
+local function buildPollScript(cached)
+  local browser = CONFIG.meeting.browser
+  local jsBlock = ""
+  if CONFIG.meeting.useAppleEventsJS then
+    jsBlock = string.format([[
+          try
+            set st to execute t javascript "%s"
+          on error
+            set st to "js_disabled"
+          end try]], escapeAppleScript(JS_QUERY_MIC))
+  end
+
+  local cacheCheck = ""
+  if cached and cached.winIdx and cached.tabIdx and cached.meetCode then
+    cacheCheck = string.format([[
+      try
+        set t to tab %s of window %s
+        if URL of t contains "%s" then
+          set st to "unknown"
+%s
+          return "CACHED" & tab & "%s" & tab & "%s" & tab & "%s" & tab & st
+        end if
+      end try
+]], cached.tabIdx, cached.winIdx, cached.meetCode, jsBlock, cached.winIdx, cached.tabIdx, cached.meetCode)
+  end
+
+  return string.format([[
+    tell application "%s"
+      if (count of windows) is 0 then return "NONE"
+%s
+      set allUrls to URL of every tab of every window
+      set out to ""
+      repeat with wi from 1 to count of allUrls
+        set tabUrls to item wi of allUrls
+        repeat with ti from 1 to count of tabUrls
+          set u to item ti of tabUrls
+          if u contains "meet.google.com/" then
+            set out to out & (wi as string) & tab & (ti as string) & tab & u & linefeed
+          end if
+        end repeat
+      end repeat
+      if out is "" then return "NONE"
+      return "SCAN" & linefeed & out
+    end tell
+  ]], browser, cacheCheck)
+end
+
+-- O(1) async query for mic status right after a new Meet tab is first discovered
+local function refreshCachedMicStatus(active)
+  if not CONFIG.meeting.useAppleEventsJS or not active then return end
+  local script = string.format([[
+    tell application "%s"
+      try
+        set t to tab %s of window %s
+        if URL of t contains "%s" then
+          return execute t javascript "%s"
+        end if
+      end try
+    end tell
+    return "unknown"
+  ]], CONFIG.meeting.browser, active.tabIdx, active.winIdx, active.meetCode, escapeAppleScript(JS_QUERY_MIC))
+
+  runAppleScriptAsync(script, function(ok, res)
+    if not meetingState.active or meetingState.active.meetCode ~= active.meetCode then return end
+    if not ok then
+      meetingState.active.status = "js_disabled"
+    elseif res == "muted" or res == "live" then
+      meetingState.active.status = res
+    else
+      meetingState.active.status = "unknown"
+    end
+    updateMenubarDisplay()
+  end)
+end
+
+pollMeetingStatus = function()
+  if not CONFIG.meeting.enabled then
+    meetingState.active = nil
+    meetingState.paused = false
+    updateMenubarDisplay()
     return
   end
-  local status = queryMeetMicStatus(active.meetCode)
-  updateMenubarDisplay(active.meetCode, status)
-end
 
--- Keep timer reference on M to prevent Lua garbage collection
-if CONFIG.meeting.enabled and CONFIG.meeting.menubar.enabled then
-  M._meetPollTimer = hs.timer.doEvery(CONFIG.meeting.menubar.pollInterval, pollMeetingStatus)
-  pollMeetingStatus()
-end
+  -- Fast path: browser not running -> 0ms, no osascript spawned
+  if not hs.application.get(CONFIG.meeting.browser) then
+    meetingState.active = nil
+    meetingState.paused = false
+    updateMenubarDisplay()
+    return
+  end
 
--- `action`: "toggle_mute" | "force_mute" | "hand"
-triggerMeetAction = function(action, meetCode)
-  local browser = CONFIG.meeting.browser
-  local prevApp = hs.application.frontmostApplication()
-  local urlFilter = meetCode or "meet.google.com"
+  if meetingState.pollInFlight then return end
+  meetingState.pollInFlight = true
 
-  if CONFIG.meeting.useAppleEventsJS then
-    local js
-    if action == "force_mute" then
-      js = "(function(){" .. JS_FIND_MIC .. ' if (muted === "true") return "already_muted"; b.click(); return "muted"; })()'
-    elseif action == "toggle_mute" then
-      js = "(function(){" .. JS_FIND_MIC .. ' b.click(); return muted === "true" ? "live" : "muted"; })()'
-    else
-      js = [[(function(){
-        var h = document.querySelector('button[aria-label*="hand" i], button[aria-label*="举手"], button[aria-label*="放下手"]');
-        if (!h) return "no_button";
-        var lbl = (h.getAttribute("aria-label") || "").toLowerCase();
-        var raised = h.getAttribute("aria-pressed") === "true" || lbl.indexOf("lower") !== -1 || lbl.indexOf("放下") !== -1;
-        h.click();
-        return raised ? "hand_lowered" : "hand_raised";
-      })()]]
-    end
-
-    local ok, res = runMeetJS(meetCode, js)
-    if not ok then
-      toast("⚠️ Enable Chrome: View → Developer → Allow JavaScript from Apple Events")
+  local script = buildPollScript(meetingState.active)
+  runAppleScriptAsync(script, function(ok, res)
+    meetingState.pollInFlight = false
+    if not ok or res == "" or res == "NONE" then
+      meetingState.active = nil
+      meetingState.paused = false
+      updateMenubarDisplay()
       return
     end
 
-    if res == "already_muted" then
-      toast("🔇 Already Muted")
-      updateMenubarDisplay(meetCode, "muted")
-    elseif res == "muted" then
-      toast("🔇 Muted")
-      updateMenubarDisplay(meetCode, "muted")
-    elseif res == "live" then
-      toast("🔴 MIC LIVE")
-      updateMenubarDisplay(meetCode, "live")
-    elseif res == "hand_raised" then
-      toast("✋ Hand Raised")
-    elseif res == "hand_lowered" then
-      toast("👇 Hand Lowered")
-    elseif res == "no_button" then
-      toast("⚠️ Meet call controls not found")
-    else
-      toast("⚠️ No Google Meet tab found")
+    -- O(1) cache hit: "CACHED\twinIdx\ttabIdx\tmeetCode\tstatus"
+    local widx, tidx, code, st = res:match("^CACHED\t([^\t]+)\t([^\t]+)\t([^\t]+)\t([^\t]+)$")
+    if widx and tidx and code then
+      local normalizedStatus = (st == "muted" or st == "live" or st == "js_disabled") and st or "unknown"
+      meetingState.active = {
+        winIdx = widx,
+        tabIdx = tidx,
+        meetCode = code,
+        status = normalizedStatus,
+      }
+      updateMenubarDisplay()
+      return
     end
+
+    -- Bulk scan result: parse candidate meet.google.com/ lines
+    if res:sub(1, 4) == "SCAN" then
+      for line in res:gmatch("[^\r\n]+") do
+        if line ~= "SCAN" then
+          local swidx, stidx, url = line:match("^([^\t]+)\t([^\t]+)\t(.+)$")
+          local foundCode = url and extractMeetCode(url) or nil
+          if swidx and stidx and foundCode then
+            local prevStatus = (meetingState.active and meetingState.active.meetCode == foundCode)
+              and meetingState.active.status or "unknown"
+            meetingState.active = {
+              winIdx = swidx,
+              tabIdx = stidx,
+              meetCode = foundCode,
+              status = prevStatus,
+            }
+            updateMenubarDisplay()
+            refreshCachedMicStatus(meetingState.active)
+            return
+          end
+        end
+      end
+    end
+
+    -- Only landing pages (meet.google.com/) were open — not an active call
+    meetingState.active = nil
+    meetingState.paused = false
+    updateMenubarDisplay()
+  end)
+end
+
+-- Keep timer reference on M to prevent Lua garbage collection
+if CONFIG.meeting.enabled then
+  M._meetPollTimer = hs.timer.doEvery(CONFIG.meeting.pollInterval, pollMeetingStatus)
+  pollMeetingStatus()
+end
+
+-- 0ms in-memory check used on keypress (never runs AppleScript!)
+local function getActiveMeetingForHotkey()
+  if not CONFIG.meeting.enabled or meetingState.paused then return nil end
+  local active = meetingState.active
+  if not active then return nil end
+
+  if CONFIG.meeting.scope == "frontmost" then
+    local app = hs.application.frontmostApplication()
+    if not app then return nil end
+    local bid = app:bundleID() or ""
+    if CONFIG.meeting.meetPwaBundleID ~= "" and bid == CONFIG.meeting.meetPwaBundleID then
+      return active
+    end
+    if app:name() == CONFIG.meeting.browser or bid == CONFIG.meeting.browserBundleID then
+      local win = hs.window.focusedWindow()
+      local title = win and win:title() or ""
+      if title:find(active.meetCode, 1, true) or title:lower():find("meet", 1, true) then
+        return active
+      end
+    end
+    return nil
+  end
+
+  return active
+end
+
+-- `action`: "toggle_mute" | "force_mute" | "hand"
+-- Executes O(1) directly against cached (winIdx, tabIdx) asynchronously, with automatic
+-- 1-IPC bulk-scan self-healing if windows/tabs moved since the last poll.
+triggerMeetAction = function(action, active)
+  local browser = CONFIG.meeting.browser
+  local meetCode = active and active.meetCode or "meet.google.com"
+
+  if CONFIG.meeting.useAppleEventsJS then
+    local jsBody
+    if action == "force_mute" then
+      jsBody = JS_FORCE_MUTE
+    elseif action == "toggle_mute" then
+      jsBody = JS_TOGGLE_MUTE
+    else
+      jsBody = JS_TOGGLE_HAND
+    end
+    local escapedJS = escapeAppleScript(jsBody)
+
+    local fastBlock = ""
+    if active and active.winIdx and active.tabIdx then
+      fastBlock = string.format([[
+      try
+        set t to tab %s of window %s
+        if URL of t contains "%s" then
+          return "%s" & tab & "%s" & tab & (execute t javascript "%s")
+        end if
+      end try
+]], active.tabIdx, active.winIdx, meetCode, active.winIdx, active.tabIdx, escapedJS)
+    end
+
+    local script = string.format([[
+      tell application "%s"
+        if (count of windows) is 0 then return "not_found"
+%s
+        set allUrls to URL of every tab of every window
+        repeat with wi from 1 to count of allUrls
+          set tabUrls to item wi of allUrls
+          repeat with ti from 1 to count of tabUrls
+            if (item ti of tabUrls) contains "%s" then
+              return (wi as string) & tab & (ti as string) & tab & (execute (tab ti of window wi) javascript "%s")
+            end if
+          end repeat
+        end repeat
+      end tell
+      return "not_found"
+    ]], browser, fastBlock, meetCode, escapedJS)
+
+    runAppleScriptAsync(script, function(ok, raw)
+      if not ok then
+        toast("⚠️ Enable Chrome: View → Developer → Allow JavaScript from Apple Events")
+        return
+      end
+
+      local widx, tidx, res = raw:match("^([^\t]+)\t([^\t]+)\t(.+)$")
+      if widx and tidx and meetingState.active and meetingState.active.meetCode == meetCode then
+        meetingState.active.winIdx = widx
+        meetingState.active.tabIdx = tidx
+      else
+        res = raw
+      end
+
+      if res == "already_muted" then
+        toast("🔇 Already Muted")
+        if meetingState.active then
+          meetingState.active.status = "muted"
+          updateMenubarDisplay()
+        end
+      elseif res == "muted" then
+        toast("🔇 Muted")
+        if meetingState.active then
+          meetingState.active.status = "muted"
+          updateMenubarDisplay()
+        end
+      elseif res == "live" then
+        toast("🔴 MIC LIVE")
+        if meetingState.active then
+          meetingState.active.status = "live"
+          updateMenubarDisplay()
+        end
+      elseif res == "hand_raised" then
+        toast("✋ Hand Raised")
+      elseif res == "hand_lowered" then
+        toast("👇 Hand Lowered")
+      elseif res == "no_button" then
+        toast("⚠️ Meet call controls not found")
+      else
+        toast("⚠️ No Google Meet tab found")
+        pollMeetingStatus()
+      end
+    end)
     return
   end
 
-  -- Fallback zero-config path (when useAppleEventsJS = false):
-  -- Blind Cmd+D cannot safely guarantee Force Mute without risking an accidental unmute.
+  -- Fallback path (when useAppleEventsJS = false):
   if action == "force_mute" then
     toast("⚠️ Force Mute requires CONFIG.meeting.useAppleEventsJS = true")
     return
   end
 
-  local findAndFocusScript = string.format([[
-    tell application "%s"
-      if (count of windows) is 0 then return "not_found"
-      set curWinId to id of front window
-      set curTabIdx to active tab index of front window
-      set curUrl to URL of active tab of front window
-      if curUrl contains "%s" then
-        return "already_active"
-      end if
-      repeat with w in windows
-        set i to 1
-        repeat with t in tabs of w
-          if URL of t contains "%s" then
-            set active tab index of w to i
-            set index of w to 1
-            activate
-            return "switched:" & (curWinId as string) & ":" & (curTabIdx as string)
-          end if
-          set i to i + 1
-        end repeat
-      end repeat
-    end tell
-    return "not_found"
-  ]], browser, urlFilter, urlFilter)
-
-  local ok, res = hs.osascript.applescript(findAndFocusScript)
-  if not ok or res == "not_found" then
-    toast("⚠️ No Google Meet tab found")
-    return
-  end
-
+  local prevApp = hs.application.frontmostApplication()
   local function sendMeetKeys()
     if action == "toggle_mute" then
       hs.eventtap.keyStroke({ "cmd" }, "d", 0)
@@ -438,57 +611,135 @@ triggerMeetAction = function(action, meetCode)
     end
   end
 
-  -- Fast path: browser is frontmost AND active tab is already Google Meet
-  if res == "already_active" and prevApp and prevApp:name() == browser then
+  -- Ultra-fast path: Meet PWA is already frontmost (<5ms)
+  if prevApp and CONFIG.meeting.meetPwaBundleID ~= "" and prevApp:bundleID() == CONFIG.meeting.meetPwaBundleID then
     sendMeetKeys()
     return
   end
 
-  -- If browser was in background on the Meet tab, activate briefly
-  if res == "already_active" then
-    hs.application.launchOrFocus(browser)
-  end
+  local focusScript = string.format([[
+    tell application "%s"
+      if (count of windows) is 0 then return "not_found"
+      set curTabIdx to active tab index of front window
+      set curUrl to URL of active tab of front window
+      if curUrl contains "%s" then return "already_active"
+      set allUrls to URL of every tab of every window
+      repeat with wi from 1 to count of allUrls
+        set tabUrls to item wi of allUrls
+        repeat with ti from 1 to count of tabUrls
+          if (item ti of tabUrls) contains "%s" then
+            set active tab index of window wi to ti
+            set index of window wi to 1
+            activate
+            return "switched:" & (curTabIdx as string)
+          end if
+        end repeat
+      end repeat
+    end tell
+    return "not_found"
+  ]], browser, meetCode, meetCode)
 
-  local prevWinId, prevTabIdx = res:match("^switched:(%d+):(%d+)$")
+  runAppleScriptAsync(focusScript, function(ok, res)
+    if not ok or res == "not_found" then
+      toast("⚠️ No Google Meet tab found")
+      return
+    end
 
-  hs.timer.doAfter(0.06, function()
-    sendMeetKeys()
+    if res == "already_active" and prevApp and prevApp:name() == browser then
+      sendMeetKeys()
+      return
+    end
+
+    if res == "already_active" then
+      hs.application.launchOrFocus(browser)
+    end
+
+    local prevTabIdx = res:match("^switched:(%d+)$")
     hs.timer.doAfter(0.06, function()
-      if prevWinId and prevTabIdx and prevApp and prevApp:name() == browser then
-        local restoreTabScript = string.format([[
-          tell application "%s"
-            repeat with w in windows
-              if (id of w as string) is "%s" then
-                set active tab index of w to %s
-                set index of w to 1
-                exit repeat
-              end if
-            end repeat
-          end tell
-        ]], browser, prevWinId, prevTabIdx)
-        hs.osascript.applescript(restoreTabScript)
-      elseif prevApp then
-        prevApp:activate()
-      end
+      sendMeetKeys()
+      hs.timer.doAfter(0.06, function()
+        if prevTabIdx and prevApp and prevApp:name() == browser then
+          local restoreScript = string.format([[
+            tell application "%s"
+              try
+                set active tab index of front window to %s
+              end try
+            end tell
+          ]], browser, prevTabIdx)
+          runAppleScriptAsync(restoreScript)
+        elseif prevApp then
+          prevApp:activate()
+        end
+      end)
     end)
   end)
 end
 
 -- ============================================================================
+-- App-Aware Routing Helper (0ms, zero AppleScript!)
+-- ============================================================================
+local function isAntigravityFrontmost(app)
+  if not app then return false end
+  local name = app:name() or ""
+  local bid = app:bundleID() or ""
+
+  -- 1. Native Antigravity or dedicated Chrome PWA (if configured)
+  if contains(CONFIG.antigravity.appNames, name) or contains(CONFIG.antigravity.bundleIDs, bid) then
+    return true
+  end
+
+  -- 2. Web Antigravity tab inside regular Google Chrome (distinguished from Google Chat PWA & other tabs)
+  if bid == CONFIG.meeting.browserBundleID or name == CONFIG.meeting.browser then
+    local win = hs.window.focusedWindow()
+    local title = win and win:title() or ""
+    if containsAnySubstringCI(title, CONFIG.antigravity.chromeTitlePatterns) then
+      return true
+    end
+  end
+
+  return false
+end
+
+local function triggerFallbackPress()
+  local fb = CONFIG.fallbackDictation
+  if fb.mode == "hold_fn" then
+    postFnKey(true)
+    toast("🎙️ Dictation (Fn PTT)")
+  elseif fb.mode == "hold_key" then
+    hs.eventtap.event.newKeyEvent(fb.key, true):post()
+    toast("🎙️ Dictation (PTT)")
+  else
+    hs.eventtap.keyStroke(fb.mods, fb.key, 0)
+    toast("🎙️ Dictation")
+  end
+end
+
+local function triggerFallbackRelease(held)
+  local fb = CONFIG.fallbackDictation
+  if fb.mode == "hold_fn" then
+    postFnKey(false)
+  elseif fb.mode == "hold_key" then
+    hs.eventtap.event.newKeyEvent(fb.key, false):post()
+  elseif fb.isToggle and held >= CONFIG.holdThreshold then
+    hs.eventtap.keyStroke(fb.mods, fb.key, 0)
+  end
+end
+
+-- ============================================================================
 -- Left Button (F17):
---   - In Meeting:
+--   - In Meeting (when not paused):
 --       * Tap  (< 350ms): Toggle Mute (shows real state: `🔇 Muted` / `🔴 MIC LIVE`)
 --       * Hold (>= 350ms): Force Mute (idempotent — guarantees muted, never unmutes)
---   - Normal Mode: App-aware Voice Input (Antigravity / Claude / Gemini fallback)
---       * Antigravity: tap = toggle Ctrl+M; hold >= 350ms = push-to-talk
---       * Claude CLI:  hold = hold Space (for Claude Code `/voice`)
---       * Claude App:  clicks UI mic button via Accessibility (fallback: Gemini hotkey)
---       * Other apps:  triggers CONFIG.geminiFallback (Gemini for Mac)
+--   - Normal Mode (0ms latency):
+--       * Antigravity (Native / Web Chrome tab): tap = toggle Ctrl+M; hold = PTT
+--       * Claude CLI (WezTerm, etc.):            hold = hold Space (`/voice` PTT)
+--       * Claude Desktop:                        clicks UI mic via Accessibility
+--       * All other apps (Google Chat PWA, etc.): fallbackDictation (default: hold Fn PTT)
 -- ============================================================================
 local f17State = {
   pressedAt = 0,
-  mode = nil,       -- "meeting" | "antigravity" | "claude_cli" | "claude_app" | "gemini"
-  meetCode = nil,
+  mode = nil,        -- "meeting" | "antigravity" | "claude_cli" | "claude_app" | "fallback"
+  meetSnapshot = nil,
   meetHeld = false,
   meetTimer = nil,
 }
@@ -501,13 +752,13 @@ local function onF17Press()
     f17State.meetTimer = nil
   end
 
-  local activeMeeting = detectActiveMeeting()
+  local activeMeeting = getActiveMeetingForHotkey()
   if activeMeeting then
     f17State.mode = "meeting"
-    f17State.meetCode = activeMeeting.meetCode
+    f17State.meetSnapshot = activeMeeting
     f17State.meetTimer = hs.timer.doAfter(CONFIG.holdThreshold, function()
       f17State.meetHeld = true
-      triggerMeetAction("force_mute", f17State.meetCode)
+      triggerMeetAction("force_mute", f17State.meetSnapshot)
     end)
     return
   end
@@ -515,7 +766,7 @@ local function onF17Press()
   local app = hs.application.frontmostApplication()
   local name = app and app:name() or ""
 
-  if contains(CONFIG.antigravity.appNames, name) then
+  if isAntigravityFrontmost(app) then
     f17State.mode = "antigravity"
     hs.eventtap.keyStroke(CONFIG.antigravity.voiceMods, CONFIG.antigravity.voiceKey, 0)
     toast("🎙️ Antigravity Voice")
@@ -528,24 +779,21 @@ local function onF17Press()
     if clickClaudeMicButton(app) then
       toast("🎙️ Claude Voice")
     else
-      -- Fallback to Gemini for Mac if mic button isn't exposed in AX tree
-      f17State.mode = "gemini"
-      hs.eventtap.keyStroke(CONFIG.geminiFallback.mods, CONFIG.geminiFallback.key, 0)
-      toast("🎙️ Gemini Voice")
+      f17State.mode = "fallback"
+      triggerFallbackPress()
     end
   else
-    f17State.mode = "gemini"
-    hs.eventtap.keyStroke(CONFIG.geminiFallback.mods, CONFIG.geminiFallback.key, 0)
-    toast("🎙️ Gemini Voice")
+    f17State.mode = "fallback"
+    triggerFallbackPress()
   end
 end
 
 local function onF17Release()
   local held = hs.timer.secondsSinceEpoch() - f17State.pressedAt
   local mode = f17State.mode
-  local meetCode = f17State.meetCode
+  local meetSnapshot = f17State.meetSnapshot
   f17State.mode = nil
-  f17State.meetCode = nil
+  f17State.meetSnapshot = nil
 
   if f17State.meetTimer then
     f17State.meetTimer:stop()
@@ -554,7 +802,7 @@ local function onF17Release()
 
   if mode == "meeting" then
     if not f17State.meetHeld then
-      triggerMeetAction("toggle_mute", meetCode)
+      triggerMeetAction("toggle_mute", meetSnapshot)
     end
     return
   elseif mode == "claude_cli" then
@@ -565,8 +813,8 @@ local function onF17Release()
   elseif mode == "claude_app" and held >= CONFIG.holdThreshold then
     local app = hs.application.frontmostApplication()
     if app then clickClaudeMicButton(app) end
-  elseif mode == "gemini" and CONFIG.geminiFallback.isToggle and held >= CONFIG.holdThreshold then
-    hs.eventtap.keyStroke(CONFIG.geminiFallback.mods, CONFIG.geminiFallback.key, 0)
+  elseif mode == "fallback" then
+    triggerFallbackRelease(held)
   end
 end
 
@@ -574,13 +822,13 @@ hs.hotkey.bind({}, "f17", onF17Press, onF17Release)
 
 -- ============================================================================
 -- Right Button (F18):
---   - In Meeting:   Toggle Raise / Lower Hand (Google Meet)
---   - Normal Mode:  Enter / Return (send dictated input immediately)
+--   - In Meeting (when not paused): Toggle Raise / Lower Hand (O(1) async)
+--   - Normal Mode (0ms latency):    Enter / Return (send dictated input immediately)
 -- ============================================================================
 local function onF18Press()
-  local activeMeeting = detectActiveMeeting()
+  local activeMeeting = getActiveMeetingForHotkey()
   if activeMeeting then
-    triggerMeetAction("hand", activeMeeting.meetCode)
+    triggerMeetAction("hand", activeMeeting)
     return
   end
 
@@ -603,11 +851,16 @@ bindStick("f14", CONFIG.stick.left)
 bindStick("f15", CONFIG.stick.down)
 bindStick("f16", CONFIG.stick.right)
 
--- Utility: uncomment temporarily to print the exact frontmost app name in Hammerspoon Console
+-- Utility: uncomment temporarily to inspect frontmost app name, bundleID, and Chrome tab title
 -- hs.hotkey.bind({ "cmd", "alt", "ctrl" }, "i", function()
 --   local app = hs.application.frontmostApplication()
---   hs.alert.show("App: " .. (app and app:name() or "nil"))
---   print("Frontmost app:", app and app:name(), app and app:bundleID())
+--   local win = hs.window.focusedWindow()
+--   local info = string.format("App: %s | ID: %s | Title: %s",
+--     app and app:name() or "nil",
+--     app and app:bundleID() or "nil",
+--     win and win:title() or "nil")
+--   hs.alert.show(info, 3)
+--   print(info)
 -- end)
 
 return M
